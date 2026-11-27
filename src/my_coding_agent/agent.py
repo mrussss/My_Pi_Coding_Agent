@@ -25,6 +25,7 @@ from my_coding_agent.permissions import PermissionGate
 from my_coding_agent.prompt import build_default_coding_prompt
 from my_coding_agent.settings import Settings, load_settings
 from my_coding_agent.tools import build_coding_tools
+from my_coding_agent.verification import command_verifier
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ class CodingAgent:
         permission_gate: PermissionGate | None = None,
         auto_load_mcp: bool = True,
         settings: Settings | None = None,
+        verify_command: str | None = None,
         **kw,
     ):
         self.workspace = Path(workspace).resolve()
@@ -65,8 +67,12 @@ class CodingAgent:
             self.workspace,
             mutation_queue=self.mutation_queue,
             background_runner=lambda: getattr(self.agent, "background_runner", None),
+            bash_results_dir=session.path.parent / "tool-results",
         )
         all_tools = [*extra_tools, *coding_tools]
+        if verify_command is not None:
+            bash = next(tool for tool in coding_tools if tool.name == "bash")
+            kw["verify_completion"] = command_verifier(bash, verify_command)
 
         # 2. 自动生成或应用系统提示词（全量融合所有激活工具）
         global_agents = (

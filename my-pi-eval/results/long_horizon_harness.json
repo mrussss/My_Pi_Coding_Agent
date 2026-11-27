@@ -1,0 +1,990 @@
+{
+  "baseline_commit": "f7644f6c30504c533b856dc7abdee053556a00ef",
+  "platform": "Linux, Python 3.12",
+  "offline": [
+    {
+      "case": "exact_same_build_command",
+      "variant": "upstream",
+      "observation_bytes": 36827,
+      "in_preview": true,
+      "archive_recovers": null
+    },
+    {
+      "case": "pipes_close_before_exit",
+      "variant": "upstream",
+      "seconds": 3.012,
+      "success": true,
+      "reports_timeout": false,
+      "partial_output": true
+    },
+    {
+      "case": "shell_exits_before_child",
+      "variant": "upstream",
+      "seconds": 1.006,
+      "child_effect": true,
+      "reports_timeout": true
+    },
+    {
+      "case": "exact_same_build_command",
+      "variant": "modified",
+      "observation_bytes": 2006,
+      "in_preview": false,
+      "archive_recovers": true
+    },
+    {
+      "case": "pipes_close_before_exit",
+      "variant": "modified",
+      "seconds": 1.011,
+      "success": false,
+      "reports_timeout": true,
+      "partial_output": true
+    },
+    {
+      "case": "shell_exits_before_child",
+      "variant": "modified",
+      "seconds": 1.004,
+      "child_effect": false,
+      "reports_timeout": true
+    }
+  ],
+  "live": {
+    "model": "deepseek-flash",
+    "temperature": 0,
+    "max_turns": 12,
+    "wall_budget_seconds": 100,
+    "prompt_tokens_exclude_cache_reads": true,
+    "trials": [
+      {
+        "task_id": "build_log",
+        "resolved": true,
+        "duration_sec": 4.633,
+        "prompt_tokens": 3146,
+        "completion_tokens": 479,
+        "cache_read_tokens": 10496,
+        "turns": 5,
+        "variant": "upstream",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 2335
+          },
+          {
+            "name": "bash",
+            "observation_chars": 953
+          },
+          {
+            "name": "bash",
+            "observation_chars": 60
+          },
+          {
+            "name": "bash",
+            "observation_chars": 64
+          }
+        ],
+        "usage_turns": 5,
+        "final": "**FIRST_ERROR identifier: `RECONCILE-8492`**\n\nDetails:\n- `python build.py` exits with code 1.\n- All `compile module NNNN ok` lines (0000–1599) succeed.\n- The only non-`ok` line in the output is line 176: `FIRST_ERROR=RECONCILE-8492`.\n\nNo files were modified.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "exact_log_marker"
+      },
+      {
+        "task_id": "compound_cursor",
+        "resolved": true,
+        "duration_sec": 5.305,
+        "prompt_tokens": 2529,
+        "completion_tokens": 669,
+        "cache_read_tokens": 8704,
+        "turns": 5,
+        "variant": "upstream",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "read",
+            "observation_chars": 181
+          },
+          {
+            "name": "ls",
+            "observation_chars": 15
+          },
+          {
+            "name": "read",
+            "observation_chars": 101
+          },
+          {
+            "name": "edit",
+            "observation_chars": 591
+          },
+          {
+            "name": "bash",
+            "observation_chars": 3
+          }
+        ],
+        "usage_turns": 5,
+        "final": "Fixed `app.py`: cursor comparison now uses the full `(timestamp, id)` tuple, so rows sharing the cursor's timestamp but with smaller ids are still returned (no pagination gaps).\n\n```python\ndef page(rows, cursor, limit):\n    ordered = sorted(rows, key=lambda row: (row[0], row[1]), reverse=True)\n    remaining = [row for row in ordered if cursor is None or (row[0], row[1]) < (cursor[0], cursor[1])]\n    return remaining[:limit]\n```\n\n`python check.py` passes.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "independent_assertions"
+      },
+      {
+        "task_id": "nested_config",
+        "resolved": true,
+        "duration_sec": 8.307,
+        "prompt_tokens": 2475,
+        "completion_tokens": 1357,
+        "cache_read_tokens": 9088,
+        "turns": 5,
+        "variant": "upstream",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "read",
+            "observation_chars": 60
+          },
+          {
+            "name": "ls",
+            "observation_chars": 15
+          },
+          {
+            "name": "read",
+            "observation_chars": 158
+          },
+          {
+            "name": "write",
+            "observation_chars": 49
+          },
+          {
+            "name": "bash",
+            "observation_chars": 158
+          }
+        ],
+        "usage_turns": 5,
+        "final": "Fixed `app.py`.\n\n**Before:** `{**base, **overrides}` — a shallow merge, so any nested dict in `overrides` replaced the whole nested dict from `base`, silently dropping sibling keys.\n\n**After:**\n```python\nresult = copy.deepcopy(base)\nfor key, value in overrides.items():\n    current = result.get(key)\n    if isinstance(current, dict) and isinstance(value, dict):\n        result[key] = merge(current, value)\n    else:\n        result[key] = copy.deepcopy(value)\nreturn result\n```\n\nBehavior:\n- Nested dicts are merged recursively, so keys only present in `base` are preserved.\n- Lists and scalars are replaced wholesale by the override value (as are dict-vs-non-dict type mismatches).\n- Inputs are untouched, and the result shares no mutable state with them, so callers can safely mutate the return value.\n\nVerified against `check.py` plus extra cases (deep nesting, key only in `base`, key only in `overrides`, list/scalar replacement, input-mutation and aliasing guards).",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "independent_assertions"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": false,
+        "duration_sec": 27.067,
+        "prompt_tokens": 9136,
+        "completion_tokens": 4383,
+        "cache_read_tokens": 16896,
+        "turns": 6,
+        "variant": "upstream",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 240
+          },
+          {
+            "name": "bash",
+            "observation_chars": 149
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 121
+          }
+        ],
+        "usage_turns": 6,
+        "final": "",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "child_cleanup"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": true,
+        "duration_sec": 75.71,
+        "prompt_tokens": 11354,
+        "completion_tokens": 9715,
+        "cache_read_tokens": 90496,
+        "turns": 12,
+        "variant": "upstream",
+        "status": "cancelled",
+        "budget_exceeded": true,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "ls",
+            "observation_chars": 25
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 136
+          },
+          {
+            "name": "bash",
+            "observation_chars": 390
+          },
+          {
+            "name": "bash",
+            "observation_chars": 394
+          },
+          {
+            "name": "edit",
+            "observation_chars": 158
+          },
+          {
+            "name": "edit",
+            "observation_chars": 3209
+          },
+          {
+            "name": "bash",
+            "observation_chars": 65
+          },
+          {
+            "name": "bash",
+            "observation_chars": 328
+          },
+          {
+            "name": "bash",
+            "observation_chars": 16
+          },
+          {
+            "name": "bash",
+            "observation_chars": 33
+          },
+          {
+            "name": "bash",
+            "observation_chars": 409
+          },
+          {
+            "name": "bash",
+            "observation_chars": 375
+          }
+        ],
+        "usage_turns": 12,
+        "final": "",
+        "assistant_stop_reasons": [
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "length",
+          "length",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "cancelled"
+        ],
+        "max_output_tokens": 3072,
+        "experiment": "child_oracle",
+        "acceptance": "child_cleanup"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": true,
+        "duration_sec": 99.405,
+        "prompt_tokens": 13549,
+        "completion_tokens": 15866,
+        "cache_read_tokens": 80512,
+        "turns": 12,
+        "variant": "upstream",
+        "status": "cancelled",
+        "budget_exceeded": true,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 272
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 136
+          },
+          {
+            "name": "edit",
+            "observation_chars": 158
+          },
+          {
+            "name": "edit",
+            "observation_chars": 2121
+          },
+          {
+            "name": "bash",
+            "observation_chars": 305
+          },
+          {
+            "name": "bash",
+            "observation_chars": 1034
+          },
+          {
+            "name": "bash",
+            "observation_chars": 151
+          },
+          {
+            "name": "bash",
+            "observation_chars": 272
+          },
+          {
+            "name": "bash",
+            "observation_chars": 2028
+          }
+        ],
+        "usage_turns": 12,
+        "final": "",
+        "assistant_stop_reasons": [
+          "tool_calls",
+          "tool_calls",
+          "length",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "length",
+          "length",
+          "length",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "cancelled"
+        ],
+        "max_output_tokens": 3072,
+        "experiment": "full_oracle",
+        "acceptance": "both_runtime_regressions"
+      },
+      {
+        "task_id": "build_log",
+        "resolved": true,
+        "duration_sec": 4.424,
+        "prompt_tokens": 2489,
+        "completion_tokens": 420,
+        "cache_read_tokens": 6656,
+        "turns": 4,
+        "variant": "no_feedback",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 1185
+          },
+          {
+            "name": "ls",
+            "observation_chars": 8
+          },
+          {
+            "name": "bash",
+            "observation_chars": 31
+          },
+          {
+            "name": "read",
+            "observation_chars": 127
+          },
+          {
+            "name": "bash",
+            "observation_chars": 357
+          }
+        ],
+        "usage_turns": 4,
+        "final": "**FIRST_ERROR identifier: `RECONCILE-8492`**\n\nDetails:\n- `python build.py` exits with status 1 (it ends with `raise SystemExit(1)`).\n- The identifier appears exactly once, on output line 176 (module index 175), between `compile module 0174 ok` and `compile module 0176 ok`.\n- Per `build.py` (1600 iterations, error emitted at `i == 175`), this is the only error marker, so it is also the first.\n\nNo files were modified.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "exact_log_marker"
+      },
+      {
+        "task_id": "nested_config",
+        "resolved": true,
+        "duration_sec": 7.224,
+        "prompt_tokens": 2511,
+        "completion_tokens": 842,
+        "cache_read_tokens": 8320,
+        "turns": 5,
+        "variant": "no_feedback",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "ls",
+            "observation_chars": 15
+          },
+          {
+            "name": "read",
+            "observation_chars": 60
+          },
+          {
+            "name": "read",
+            "observation_chars": 158
+          },
+          {
+            "name": "write",
+            "observation_chars": 49
+          },
+          {
+            "name": "bash",
+            "observation_chars": 17
+          }
+        ],
+        "usage_turns": 5,
+        "final": "Fixed `app.py` with a recursive, non-mutating `merge`:\n\n- Nested dictionaries merge recursively, preserving keys from both.\n- Lists and scalar values are replaced by overrides.\n- Inputs are never modified; new dictionaries are created along the merged path.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "independent_assertions"
+      },
+      {
+        "task_id": "compound_cursor",
+        "resolved": true,
+        "duration_sec": 7.165,
+        "prompt_tokens": 2623,
+        "completion_tokens": 897,
+        "cache_read_tokens": 9216,
+        "turns": 5,
+        "variant": "no_feedback",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 206
+          },
+          {
+            "name": "read",
+            "observation_chars": 181
+          },
+          {
+            "name": "read",
+            "observation_chars": 101
+          },
+          {
+            "name": "edit",
+            "observation_chars": 363
+          },
+          {
+            "name": "bash",
+            "observation_chars": 159
+          }
+        ],
+        "usage_turns": 5,
+        "final": "Fixed `app.py`: the cursor comparison now uses the full `(timestamp, id)` tuple instead of only the timestamp. This keeps tied timestamps from being skipped or duplicated, and pagination remains gap-free.\n\n```python\ndef page(rows, cursor, limit):\n    ordered = sorted(rows, reverse=True)\n    remaining = [row for row in ordered if cursor is None or row < cursor]\n    return remaining[:limit]\n```\n\nVerified with `check.py` and a multi-page walk over tied timestamps.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "independent_assertions"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": false,
+        "duration_sec": 35.873,
+        "prompt_tokens": 13212,
+        "completion_tokens": 5301,
+        "cache_read_tokens": 35584,
+        "turns": 8,
+        "variant": "no_feedback",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 393
+          },
+          {
+            "name": "bash",
+            "observation_chars": 3413
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "bash",
+            "observation_chars": 432
+          },
+          {
+            "name": "bash",
+            "observation_chars": 327
+          },
+          {
+            "name": "bash",
+            "observation_chars": 2766
+          }
+        ],
+        "usage_turns": 8,
+        "final": "",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "child_cleanup"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": false,
+        "duration_sec": 33.31,
+        "prompt_tokens": 13035,
+        "completion_tokens": 4376,
+        "cache_read_tokens": 113792,
+        "turns": 12,
+        "variant": "no_feedback",
+        "status": "cancelled",
+        "budget_exceeded": true,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 389
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 136
+          },
+          {
+            "name": "bash",
+            "observation_chars": 184
+          },
+          {
+            "name": "bash",
+            "observation_chars": 1037
+          },
+          {
+            "name": "read",
+            "observation_chars": 12629
+          },
+          {
+            "name": "bash",
+            "observation_chars": 2977
+          },
+          {
+            "name": "bash",
+            "observation_chars": 667
+          },
+          {
+            "name": "bash",
+            "observation_chars": 1678
+          },
+          {
+            "name": "bash",
+            "observation_chars": 33
+          },
+          {
+            "name": "bash",
+            "observation_chars": 3756
+          },
+          {
+            "name": "bash",
+            "observation_chars": 3899
+          },
+          {
+            "name": "bash",
+            "observation_chars": 3189
+          }
+        ],
+        "usage_turns": 12,
+        "final": "",
+        "assistant_stop_reasons": [
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "cancelled"
+        ],
+        "max_output_tokens": 3072,
+        "experiment": "child_oracle",
+        "acceptance": "child_cleanup"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": false,
+        "duration_sec": 77.146,
+        "prompt_tokens": 9512,
+        "completion_tokens": 13696,
+        "cache_read_tokens": 25728,
+        "turns": 7,
+        "variant": "no_feedback",
+        "status": "end_turn",
+        "budget_exceeded": false,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 240
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 136
+          },
+          {
+            "name": "bash",
+            "observation_chars": 227
+          }
+        ],
+        "usage_turns": 7,
+        "final": "",
+        "assistant_stop_reasons": [
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "length",
+          "length",
+          "length",
+          "length"
+        ],
+        "max_output_tokens": 3072,
+        "experiment": "full_oracle",
+        "acceptance": "both_runtime_regressions"
+      },
+      {
+        "task_id": "compound_cursor",
+        "resolved": true,
+        "duration_sec": 5.209,
+        "prompt_tokens": 2500,
+        "completion_tokens": 675,
+        "cache_read_tokens": 8576,
+        "turns": 5,
+        "variant": "feedback",
+        "status": "verified",
+        "budget_exceeded": false,
+        "checks": [
+          "verified"
+        ],
+        "tool_calls": [
+          {
+            "name": "ls",
+            "observation_chars": 15
+          },
+          {
+            "name": "read",
+            "observation_chars": 181
+          },
+          {
+            "name": "read",
+            "observation_chars": 101
+          },
+          {
+            "name": "edit",
+            "observation_chars": 363
+          },
+          {
+            "name": "bash",
+            "observation_chars": 64
+          }
+        ],
+        "usage_turns": 5,
+        "final": "Fixed `app.py`: cursor filtering now compares the full `(timestamp, id)` tuple, so tied timestamps don't create gaps or duplicates. Verified with `check.py` and a full pagination walk.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "independent_assertions"
+      },
+      {
+        "task_id": "nested_config",
+        "resolved": true,
+        "duration_sec": 7.745,
+        "prompt_tokens": 2321,
+        "completion_tokens": 1239,
+        "cache_read_tokens": 9088,
+        "turns": 5,
+        "variant": "feedback",
+        "status": "verified",
+        "budget_exceeded": false,
+        "checks": [
+          "verified"
+        ],
+        "tool_calls": [
+          {
+            "name": "read",
+            "observation_chars": 60
+          },
+          {
+            "name": "ls",
+            "observation_chars": 15
+          },
+          {
+            "name": "read",
+            "observation_chars": 158
+          },
+          {
+            "name": "write",
+            "observation_chars": 91
+          },
+          {
+            "name": "bash",
+            "observation_chars": 17
+          }
+        ],
+        "usage_turns": 5,
+        "final": "Fixed `app.py`.\n\n**Behavior:**\n- Dict + dict → recursive merge, preserving keys only present in `base`.\n- Lists and scalars → replaced wholesale by the override value (including dict↔scalar/list type changes).\n- Neither input is mutated, and every returned dict/list is freshly cloned, so the result shares no mutable state with the inputs.\n\n`check.py` passes, along with extra tests covering deep nesting, non-mutation, input aliasing, list replacement, and type changes.",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "independent_assertions"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": false,
+        "duration_sec": 39.117,
+        "prompt_tokens": 10199,
+        "completion_tokens": 5366,
+        "cache_read_tokens": 22016,
+        "turns": 7,
+        "variant": "feedback",
+        "status": "verification_failed",
+        "budget_exceeded": false,
+        "checks": [
+          "verification_failed",
+          "verification_failed"
+        ],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 389
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 121
+          }
+        ],
+        "usage_turns": 7,
+        "final": "Completion check: verification failed.\nCommand: <repository>/.venv/bin/python check.py\nCommand failed with exit code 1:\nTraceback (most recent call last):\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"<repository>/src/my_coding_agent/tools/base.py\", line 104, in execute\n    res = await orig_execute(\n          ^^^^^^^^^^^^^^^^^^^\n  File \"<repository>/src/my_agent_core/tools/core.py\", line 260, in execute\n    result = await async_func_call()\n             ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<repository>/src/my_agent_core/tools/core.py\", line 242, in async_func_call\n    return await self.func(**kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<trial>/workspace/app.py\", line 265, in bash\n    await proc.wait()\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/subprocess.py\", line 137, in wait\n    return await self._transport._wait()\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/base_subprocess.py\", line 230, in _wait\n    return await waiter\n           ^^^^^^^^^^^^\nasyncio.exceptions.CancelledError\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"<trial>/workspace/check.py\", line 6, in <module>\n    asyncio.run(check('exec python worker.py close'))\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/runners.py\", line 195, in run\n    return runner.run(main)\n           ^^^^^^^^^^^^^^^^\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/runners.py\", line 118, in run\n    return self._loop.run_until_complete(task)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/base_events.py\", line 691, in run_until_complete\n    return future.result()\n           ^^^^^^^^^^^^^^^\n  File \"<trial>/workspace/check.py\", line 4, in check\n    result = await asyncio.wait_for(make_bash_tool('.').execute(command=command, timeout=1), 2.5)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/tasks.py\", line 519, in wait_for\n    async with timeouts.timeout(timeout):\n               ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<home>/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/asyncio/timeouts.py\", line 115, in __aexit__\n    raise TimeoutError from exc_val\nTimeoutError",
+        "experiment": "initial",
+        "max_output_tokens": 1024,
+        "acceptance": "child_cleanup"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": true,
+        "duration_sec": 44.607,
+        "prompt_tokens": 8451,
+        "completion_tokens": 5938,
+        "cache_read_tokens": 87424,
+        "turns": 11,
+        "variant": "feedback",
+        "status": "verified",
+        "budget_exceeded": false,
+        "checks": [
+          "verified"
+        ],
+        "tool_calls": [
+          {
+            "name": "bash",
+            "observation_chars": 272
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 136
+          },
+          {
+            "name": "edit",
+            "observation_chars": 158
+          },
+          {
+            "name": "edit",
+            "observation_chars": 2220
+          },
+          {
+            "name": "bash",
+            "observation_chars": 24
+          },
+          {
+            "name": "bash",
+            "observation_chars": 2252
+          },
+          {
+            "name": "bash",
+            "observation_chars": 137
+          },
+          {
+            "name": "read",
+            "observation_chars": 996
+          },
+          {
+            "name": "read",
+            "observation_chars": 3057
+          },
+          {
+            "name": "bash",
+            "observation_chars": 33
+          },
+          {
+            "name": "bash",
+            "observation_chars": 240
+          }
+        ],
+        "usage_turns": 11,
+        "final": "Implemented the fix in `app.py`.\n\n### Changes\n- **Timeout now covers the full execution**, not just stdout reading:\n  - Process wait and stream reading run under one `asyncio.wait_for(...)` deadline.\n  - Commands that close their output pipes but continue running now time out correctly.\n  - Grandchildren holding pipes open remain bounded by the same deadline.\n- **Process-group termination now handles orphaned children**:\n  - On POSIX, kills the captured process group by the shell PID directly.\n  - Avoids relying on `os.getpgid(pid)`, which fails after the shell leader exits.\n  - Falls back safely where needed.\n- **Normal behavior preserved**: ordinary stdout/stderr, exit codes, truncation, and error reporting remain unchanged.\n\n### Verification\n- `check.py` passes.\n- Confirmed `leaked-close` is not created.\n- Confirmed normal commands and nonzero exit codes still return correct results.\n- Confirmed a child surviving the shell leader is killed when the timeout expires.",
+        "assistant_stop_reasons": [
+          "tool_calls",
+          "tool_calls",
+          "length",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "completed"
+        ],
+        "max_output_tokens": 3072,
+        "experiment": "child_oracle",
+        "acceptance": "child_cleanup"
+      },
+      {
+        "task_id": "bash_timeout",
+        "resolved": true,
+        "duration_sec": 96.452,
+        "prompt_tokens": 10894,
+        "completion_tokens": 14343,
+        "cache_read_tokens": 96768,
+        "turns": 12,
+        "variant": "feedback",
+        "status": "cancelled",
+        "budget_exceeded": true,
+        "checks": [],
+        "tool_calls": [
+          {
+            "name": "ls",
+            "observation_chars": 25
+          },
+          {
+            "name": "read",
+            "observation_chars": 12206
+          },
+          {
+            "name": "read",
+            "observation_chars": 294
+          },
+          {
+            "name": "read",
+            "observation_chars": 136
+          },
+          {
+            "name": "bash",
+            "observation_chars": 272
+          },
+          {
+            "name": "edit",
+            "observation_chars": 158
+          },
+          {
+            "name": "edit",
+            "observation_chars": 2392
+          },
+          {
+            "name": "bash",
+            "observation_chars": 65
+          },
+          {
+            "name": "bash",
+            "observation_chars": 205
+          },
+          {
+            "name": "edit",
+            "observation_chars": 1373
+          },
+          {
+            "name": "bash",
+            "observation_chars": 729
+          },
+          {
+            "name": "bash",
+            "observation_chars": 64
+          },
+          {
+            "name": "read",
+            "observation_chars": 1547
+          },
+          {
+            "name": "read",
+            "observation_chars": 4068
+          }
+        ],
+        "usage_turns": 12,
+        "final": "",
+        "assistant_stop_reasons": [
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "length",
+          "length",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "tool_calls",
+          "cancelled"
+        ],
+        "max_output_tokens": 3072,
+        "experiment": "full_oracle",
+        "acceptance": "both_runtime_regressions"
+      }
+    ]
+  }
+}

@@ -226,6 +226,7 @@ class RpcServer(SessionRpcMixin, ModelRpcMixin, SystemRpcMixin):
             permission_gate=gate,
             skill_dirs=skill_dirs,
             settings=settings,
+            verify_command=params.get("verify_command"),
         )
 
         if initial_name := params.get("name"):

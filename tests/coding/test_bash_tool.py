@@ -32,6 +32,32 @@ async def test_bash_timeout_kills_process(tmp_path: Path):
     assert res.ok is False
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Exercises POSIX pipe closure")
+async def test_bash_timeout_persists_partial_output_after_pipes_close(tmp_path: Path):
+    tool = make_bash_tool(tmp_path, results_dir=tmp_path / "outputs")
+    script = tmp_path / "close_streams.py"
+    script.write_text(
+        "import os, time\n"
+        "print('first diagnostic', flush=True)\n"
+        "print('filler\\n' * 100, flush=True)\n"
+        "os.close(1)\nos.close(2)\n"
+        "time.sleep(10)\n",
+        encoding="utf-8",
+    )
+    result = await asyncio.wait_for(
+        tool.execute(command=f'exec "{sys.executable}" close_streams.py', timeout=1),
+        timeout=4,
+    )
+    assert not result.ok
+    assert "timed out" in result.content
+    assert "first diagnostic" not in result.content
+    (log,) = (tmp_path / "outputs").glob("*.log")
+    from my_coding_agent.tools.read import make_read_tool
+
+    page = await make_read_tool(tmp_path).execute(path=str(log), offset=1, limit=1)
+    assert page == "first diagnostic"
+
+
 async def test_bash_blocked_commands(tmp_path: Path):
     tool = make_bash_tool(tmp_path)
     res = await tool.execute(command="rm -rf /")
@@ -251,7 +277,7 @@ def test_resolve_shell_filters_windowsapps_wsl_stub(monkeypatch):
     assert shell_path.lower() == "cmd.exe"
 
 
-def test_resolve_shell_infers_from_git_executable(monkeypatch):
+def test_resolve_shell_infers_from_git_executable(monkeypatch, tmp_path):
     """测试通过 which("git") 动态反推任意自定义目录下的 Git Bash，绝无死板硬编码。"""
     from my_coding_agent.tools import bash
     from my_coding_agent.tools.bash import _resolve_shell
@@ -260,19 +286,18 @@ def test_resolve_shell_infers_from_git_executable(monkeypatch):
     monkeypatch.delenv("PI_BASH_PATH", raising=False)
     monkeypatch.delenv("SHELL_PATH", raising=False)
 
-    fake_git = r"D:\CustomGitLocation\cmd\git.exe"
-    fake_bash = r"D:\CustomGitLocation\bin\bash.exe"
+    fake_git = tmp_path / "CustomGitLocation" / "cmd" / "git.exe"
+    fake_bash = tmp_path / "CustomGitLocation" / "bin" / "bash.exe"
+    for executable in (fake_git, fake_bash):
+        executable.parent.mkdir(parents=True)
+        executable.touch()
 
     def fake_which(cmd):
         if cmd in ("git", "git.exe"):
-            return fake_git
+            return str(fake_git)
         return None
 
-    def fake_exists(p):
-        return os.path.normcase(os.path.abspath(str(p))) == os.path.normcase(os.path.abspath(fake_bash))
-
     monkeypatch.setattr(bash.shutil, "which", fake_which)
-    monkeypatch.setattr(bash.os.path, "exists", fake_exists)
 
     shell_path, is_bash = _resolve_shell()
     assert is_bash is True

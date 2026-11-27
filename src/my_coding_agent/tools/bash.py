@@ -46,12 +46,8 @@ def _kill_process_tree(pid: int) -> None:
                 check=False,
             )
     else:
-        try:
-            pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGKILL)
-        except Exception:
-            with contextlib.suppress(Exception):
-                os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
 
 
 class BashResult(StringCompatibleToolResult):
@@ -148,12 +144,55 @@ def _decode_stream_bytes(data: bytes) -> str:
         return data.decode("utf-8", errors="replace")
 
 
+def _observe_output(output: str, results_dir: Path | None) -> str:
+    max_lines = 80 if results_dir is not None else DEFAULT_MAX_LINES
+    max_bytes = 4096 if results_dir is not None else DEFAULT_MAX_BYTES
+    lines = output.splitlines()
+    if len(lines) <= max_lines and len(output.encode("utf-8")) <= max_bytes:
+        return output
+
+    def save_log(directory: Path | None) -> str:
+        if directory is not None:
+            directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=directory,
+            prefix="pi-bash-",
+            suffix=".log",
+            delete=False,
+            encoding="utf-8",
+        ) as log:
+            log.write(output)
+            return log.name
+
+    try:
+        log_path = save_log(results_dir)
+    except OSError:
+        if results_dir is None:
+            raise
+        log_path = save_log(None)
+    tail = "\n".join(lines[-max_lines:]).encode("utf-8")
+    if len(tail) > max_bytes:
+        tail = tail[-max_bytes:]
+        newline = tail.find(b"\n")
+        if 0 <= newline < len(tail) - 1:
+            tail = tail[newline + 1 :]
+    preview = tail.decode("utf-8", errors="ignore")
+    return (
+        f"[Output truncated: showing last {len(preview.splitlines())} lines of {len(lines)}. "
+        f"Full output saved to: {log_path}]\n\n{preview}"
+    )
+
+
 def make_bash_tool(
     workspace: Path | str,
     background_runner: BackgroundRunner | None = None,
+    *,
+    results_dir: Path | None = None,
 ) -> Tool:
     """创建 bash 工具工厂，绑定 workspace 目录并支持超时终结、日志外溢与后台运行。"""
     workspace = Path(workspace).resolve()
+    results_dir = results_dir.resolve() if results_dir is not None else None
 
     @tool(
         name="bash",
@@ -211,7 +250,7 @@ def make_bash_tool(
                 "limit": 10 * 1024 * 1024,
             }
             if sys.platform != "win32":
-                kwargs["preexec_fn"] = os.setsid
+                kwargs["start_new_session"] = True
 
             shell_path, is_bash = _resolve_shell()
             env = dict(os.environ)
@@ -236,7 +275,7 @@ def make_bash_tool(
             if signal is not None and hasattr(signal, "add_callback"):
                 signal.add_callback(_abort_proc)
 
-            output_chunks: list[str] = []
+            output_chunks: list[bytes] = []
             loop = asyncio.get_running_loop()
             last_update_time = loop.time()
 
@@ -251,30 +290,37 @@ def make_bash_tool(
                     chunk = await proc.stdout.read(64 * 1024)
                     if not chunk:
                         break
-                    text = _decode_stream_bytes(chunk)
-                    output_chunks.append(text)
+                    output_chunks.append(chunk)
                     now = loop.time()
                     if on_update is not None and (now - last_update_time >= 0.1):
                         last_update_time = now
-                        tail_preview = "".join(output_chunks[-5:]).strip()
+                        tail_preview = _decode_stream_bytes(chunk[-4096:]).strip()
                         if tail_preview:
                             on_update(tail_preview)
 
-            try:
-                await asyncio.wait_for(_read_stream(), timeout=timeout)
+            async def _wait_for_command() -> None:
+                await _read_stream()
                 await proc.wait()
-                output = "".join(output_chunks)
+
+            try:
+                await asyncio.wait_for(_wait_for_command(), timeout=timeout)
             except asyncio.TimeoutError:
                 _abort_proc()
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(proc.wait(), timeout=2.0)
                 msg = f"Error: Command timed out after {timeout} seconds: {command}"
+                if output_chunks:
+                    output = _decode_stream_bytes(b"".join(output_chunks))
+                    msg += f"\n{_observe_output(output, results_dir)}"
                 return BashResult(ok=False, data=msg, error=msg)
-            except (asyncio.CancelledError, GeneratorExit):
+            except BaseException:
                 _abort_proc()
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(proc.wait(), timeout=2.0)
                 raise
+            finally:
+                if signal is not None and hasattr(signal, "remove_callback"):
+                    signal.remove_callback(_abort_proc)
 
             if _is_cancelled():
                 _abort_proc()
@@ -288,47 +334,17 @@ def make_bash_tool(
 
             exit_code = proc.returncode
 
-            # 处理尾部截断与外溢至临时日志文件
-            lines = output.splitlines()
-            total_lines = len(lines)
-            encoded = output.encode("utf-8")
-            is_overflow = total_lines > DEFAULT_MAX_LINES or len(encoded) > DEFAULT_MAX_BYTES
-
-            if is_overflow:
-                with tempfile.NamedTemporaryFile(
-                    mode="w",
-                    prefix="pi-bash-",
-                    suffix=".log",
-                    delete=False,
-                    encoding="utf-8",
-                ) as f:
-                    f.write(output)
-                    temp_log_path = f.name
-
-                truncated_lines = lines[-DEFAULT_MAX_LINES:]
-                truncated_text = "\n".join(truncated_lines)
-                trunc_bytes = truncated_text.encode("utf-8")
-                if len(trunc_bytes) > DEFAULT_MAX_BYTES:
-                    tail_bytes = trunc_bytes[-DEFAULT_MAX_BYTES:]
-                    nl_pos = tail_bytes.find(b"\n")
-                    if nl_pos != -1 and nl_pos + 1 < len(tail_bytes):
-                        tail_bytes = tail_bytes[nl_pos + 1 :]
-                    truncated_text = tail_bytes.decode("utf-8", errors="ignore")
-                    truncated_lines = truncated_text.splitlines()
-
-                output = (
-                    f"[Output truncated: showing last {len(truncated_lines)} lines of {total_lines}. "
-                    f"Full output saved to: {temp_log_path}]\n\n{truncated_text}"
-                )
+            output = _observe_output(_decode_stream_bytes(b"".join(output_chunks)), results_dir)
 
             if exit_code != 0:
                 msg = f"Command failed with exit code {exit_code}:\n{output}"
-                return BashResult(ok=False, data=msg, error=msg)
+                return BashResult(ok=False, data=msg, error=msg, meta={"exit_code": exit_code})
 
             return BashResult(
                 ok=True,
                 data=output or "(Command executed with no output)",
                 error=None,
+                meta={"exit_code": exit_code},
             )
         except Exception as e:
             msg = f"Error: {e}"

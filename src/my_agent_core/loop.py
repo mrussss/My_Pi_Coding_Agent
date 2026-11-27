@@ -46,6 +46,7 @@ from my_agent_core.tool_history import (
 )
 from my_agent_core.tools import ToolResult
 from my_agent_core.types import ContextManagerProtocol, LLMProtocol
+from my_agent_core.verification import CompletionVerifier, VerificationResult
 from my_agent_llm import Message, MessageContent, StreamChunk, ToolCall
 from my_agent_llm.events import (  # pyright: ignore[reportMissingImports]
     StreamDoneEvent,
@@ -60,6 +61,7 @@ from my_agent_llm.stream import (  # pyright: ignore[reportMissingImports]
 )
 
 logger = logging.getLogger(__name__)
+MAX_TURNS_PER_REPAIR = 12
 
 __all__ = [
     "CancellationToken",
@@ -95,6 +97,10 @@ class CancellationToken:
                 cb()
         else:
             self._callbacks.append(cb)
+
+    def remove_callback(self, cb: Callable[[], None]) -> None:
+        with contextlib.suppress(ValueError):
+            self._callbacks.remove(cb)
 
     @property
     def cancelled(self) -> bool:
@@ -536,8 +542,12 @@ async def run_agent_loop(
     before_tool_call: (Callable[[ToolCallHook], Awaitable[HookResult | None] | HookResult | None] | None) = None,
     after_tool_call: (Callable[[ToolResultHook], Awaitable[HookResult | None] | HookResult | None] | None) = None,
     retry_policy: AutoRetryPolicy | None = None,
+    verify_completion: CompletionVerifier | None = None,
+    max_repair_attempts: int = 1,
 ) -> AsyncIterator[Event]:
     """对标 Tau 的极简纯函数异步微内核，主状态机约 110 行。"""
+    if max_repair_attempts < 0:
+        raise ValueError("max_repair_attempts must be non-negative")
     if isinstance(tools, ToolRegistry):
         registry = tools
     else:
@@ -579,6 +589,9 @@ async def run_agent_loop(
     pending_messages: list[Message] = []
     length_continuations = 0
     MAX_LENGTH_CONTINUATIONS = 3
+    repair_attempts = 0
+    repair_deadline: int | None = None
+    stop_reason = "end_turn"
     # 若初始已传入 prompts 任务，首轮推理严格执行初始任务；steering 消息统一在首轮工具执行完毕后交付（对标 Pi 契约）
     if not converted_prompts and get_steering_messages is not None:
         init_steer = get_steering_messages()
@@ -754,11 +767,55 @@ async def run_agent_loop(
                 if steer_msgs:
                     pending_messages = _as_messages(steer_msgs)
 
+            if repair_deadline is not None and iteration >= repair_deadline:
+                if pending_messages:
+                    # Explicit steering takes priority over an automatic repair.
+                    repair_deadline = None
+                    repair_attempts = 0
+                elif has_more_tools:
+                    has_more_tools = False
+                    final_text = "Automatic repair reached its turn limit."
+
+        if verify_completion is not None:
+            try:
+                verdict = await verify_completion(signal)
+            except Exception as exc:
+                logger.warning("Completion check could not run: %s", exc)
+                verdict = VerificationResult("verification_unavailable", "Completion check could not run.")
+            if signal is not None and signal.is_cancelled():
+                yield AgentEnd(messages=list(messages), final_text=None, iterations=iteration, stop_reason="cancelled")
+                return
+            if get_steering_messages is not None and (steer_msgs := get_steering_messages()):
+                pending_messages = _as_messages(steer_msgs)
+                continue
+
+            stop_reason = verdict.status
+            if stop_reason == "verification_failed" and repair_attempts < max_repair_attempts:
+                repair_attempts += 1
+                repair_deadline = iteration + MAX_TURNS_PER_REPAIR
+                pending_messages = [
+                    Message(
+                        role="user",
+                        content=(
+                            "[Harness verification failed]\n"
+                            f"{verdict.evidence}\n\n"
+                            "Fix the underlying issue without changing the verification or its expectations. "
+                            "The harness will run the check again when you finish."
+                        ),
+                    )
+                ]
+                continue
+            if stop_reason != "verified":
+                final_text = f"Completion check: {stop_reason.replace('_', ' ')}.\n{verdict.evidence}".rstrip()
+                break
+
         # 收割宏观追问任务
         if get_follow_up_messages is not None:
             followups = get_follow_up_messages()
             if followups:
                 pending_messages = _as_messages(followups)
+                repair_attempts = 0
+                repair_deadline = None
                 continue
         break
 
@@ -766,5 +823,5 @@ async def run_agent_loop(
         messages=list(messages),
         final_text=final_text,
         iterations=iteration,
-        stop_reason="end_turn",
+        stop_reason=stop_reason,
     )

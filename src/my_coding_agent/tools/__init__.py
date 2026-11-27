@@ -25,6 +25,8 @@ def build_coding_tools(
     workspace: str | Path,
     mutation_queue: FileMutationQueue | None = None,
     background_runner: "BackgroundRunner | None" = None,
+    *,
+    bash_results_dir: Path | None = None,
 ) -> list[Tool]:
     """返回 7 个核心文件工具（read/write/edit/bash/grep/find/ls），各绑定 workspace。"""
     workspace_path = Path(workspace).resolve()
@@ -33,7 +35,7 @@ def build_coding_tools(
         make_read_tool(workspace_path),
         make_write_tool(workspace_path, mutation_queue=queue),
         make_edit_tool(workspace_path, mutation_queue=queue),
-        make_bash_tool(workspace_path, background_runner=background_runner),
+        make_bash_tool(workspace_path, background_runner=background_runner, results_dir=bash_results_dir),
         make_grep_tool(workspace_path),
         make_find_tool(workspace_path),
         make_ls_tool(workspace_path),

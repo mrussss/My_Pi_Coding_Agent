@@ -55,6 +55,7 @@ from my_agent_core.tools.builtin.task_tools import (  # pyright: ignore[reportMi
     TaskGuardHook,
     make_todo_tool,
 )
+from my_agent_core.verification import CompletionVerifier
 from my_agent_llm import LLM, Message, MessageContent  # pyright: ignore[reportMissingImports]
 
 
@@ -83,6 +84,8 @@ class Agent:
         followup_mode: Literal["one-at-a-time", "all"] = "one-at-a-time",
         hooks: list[tuple[type, Callable[..., Any]]] | None = None,
         retry_policy: AutoRetryPolicy | None = None,
+        verify_completion: CompletionVerifier | None = None,
+        max_repair_attempts: int = 1,
     ):
         """各参数语义见框架设计文档 §4.3（hook 通过 register_hook 挂载）。
 
@@ -107,6 +110,8 @@ class Agent:
         自动注入 <MEMORY_CONTEXT> 块进 system，并自动注册 memory 工具（add/replace/remove）。
         """
         self.llm = llm
+        self.verify_completion = verify_completion
+        self.max_repair_attempts = max_repair_attempts
         self.model = model  # 缺省 inherit：None 时 llm.chat 用 LLM 自身配置
         self.session = session
         self._system_prompt = system_prompt  # 保存，reset 重拼用
@@ -371,6 +376,8 @@ class Agent:
             before_tool_call=self.hooks.emit,
             after_tool_call=self.hooks.emit,
             retry_policy=self.retry_policy,
+            verify_completion=self.verify_completion,
+            max_repair_attempts=self.max_repair_attempts,
         )
 
         async for event in loop_gen:

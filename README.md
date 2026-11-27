@@ -181,12 +181,22 @@ Options:
   -n, --name <title>      启动时直接为该会话命名
   -m, --model <model>     指定生效模型 (如 deepseek-chat, gemini-3.8-flash)
   --thinking <level>      指定思考深度等级 (off/minimal/low/medium/high/max)
+  --verify <command>      任务准备结束时运行指定的工作区检查
   --no-session            内存无痕沙箱模式 (不持久化 session 文件)
   -d, --debug             启用事件级 Debug 日志落盘模式
   -w, --workspace <dir>   指定工作区目录 (默认: 当前目录)
   --mode <mode>           权限安全模式: review (默认) | yolo | strict
   -h, --help              查看帮助说明
 ```
+
+带完成验证的源码版示例
+
+```bash
+uv run my-pi-agent --verify 'python -m pytest -q' '修复解析器对空输入的处理'
+```
+
+检查由调用方显式指定。检查失败时，内核提供诊断并允许模型修复一次，最后报告实际验证结果。
+运行机制、对照数据和源码学习入口见[长程任务二开与实验](docs/core/06-long-horizon-harness.md)。
 
 ---
 

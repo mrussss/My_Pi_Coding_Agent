@@ -42,6 +42,13 @@ function parseArgs() {
       options.sessionName = args[++i];
     } else if (arg === "--thinking") {
       options.thinking = args[++i];
+    } else if (arg === "--verify") {
+      const command = args[++i];
+      if (!command?.trim() || command.startsWith("--")) {
+        console.error("--verify requires a shell command");
+        process.exit(2);
+      }
+      options.verifyCommand = command;
     } else if (arg === "--no-session") {
       options.noSession = true;
     } else if (arg === "-d" || arg === "--debug") {
@@ -62,6 +69,7 @@ Options:
   -n, --name <title>      启动时直接为该会话命名
   -m, --model <model>     指定生效模型 (如 deepseek-chat, gemini-3.8-flash)
   --thinking <level>      指定思考深度等级 (off/minimal/low/medium/high/max)
+  --verify <command>      在任务结束前运行指定的工作区检查
   --no-session            内存无痕沙箱模式 (不持久化 session 文件)
   -d, --debug             启用事件级 Debug 日志落盘模式
   -w, --workspace <dir>   指定工作区目录 (默认: 当前目录)

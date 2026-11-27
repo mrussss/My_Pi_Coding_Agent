@@ -62,7 +62,7 @@ class AgentEnd(Event):
     messages: list[Message]
     final_text: str | None
     iterations: int
-    stop_reason: str  # "end_turn" | "cancelled" | "blocked" | "error"
+    stop_reason: str  # end_turn, cancelled, blocked, error, or a VerificationResult status
 
 
 # ── Turn 微观轮次生命周期事件

@@ -256,3 +256,38 @@ async def test_coding_agent_e2e_full_workflow_run_stream(tmp_path: Path):
 
     # 4. 代码已生效
     assert "return a + b" in calc_py.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("command", "attempts", "status", "model_turns"),
+    [
+        ('"{python}" -m pytest -q tests', 1, "verified", 3),
+        ('"{python}" -m pytest -q tests', 0, "verification_failed", 1),
+        ("missing-verification-command", 1, "verification_unavailable", 1),
+    ],
+)
+async def test_completion_check_controls_repair(tmp_path, command, attempts, status, model_turns):
+    calc, _ = _setup_calc_repository(tmp_path)
+    workflow = _build_5_turn_scenario()
+    # Change the file size so Python's timestamp-based bytecode cache sees the edit.
+    workflow[2]["tool_calls"][0].args["edits"][0]["newText"] += "\n"
+    llm = ScriptedMultiTurnLLM([{"content": "Done."}, workflow[2], workflow[-1]])
+    agent = CodingAgent(
+        workspace=tmp_path,
+        llm=llm,
+        session=Session(path=tmp_path / "conversation.jsonl"),
+        auto_load_mcp=False,
+        memory_dir=False,
+        verify_command=command.format(python=sys.executable),
+        max_repair_attempts=attempts,
+    )
+
+    events = [event async for event in agent.run_stream("Fix the calculator.")]
+    assert isinstance(events[-1], AgentEnd)
+    assert events[-1].stop_reason == status
+    assert len(llm.recorded_calls) == model_turns
+    assert ("return a + b" in calc.read_text(encoding="utf-8")) == (status == "verified")
+    if status == "verified":
+        assert "test_add" in llm.recorded_calls[1][-1].text_content
+    else:
+        assert events[-1].final_text != "Done."

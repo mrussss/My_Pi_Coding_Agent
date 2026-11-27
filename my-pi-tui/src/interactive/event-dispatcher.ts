@@ -271,6 +271,14 @@ export function dispatchAgentEvent(mode: InteractiveMode, event: any): void {
           mode.appendErrorMessage(finalText);
           mode.hasRenderedTurnError = true;
         }
+        if (stopReason === "verified") {
+          mode.appendSystemNotice("任务检查已通过");
+        } else if (
+          stopReason === "verification_failed" ||
+          stopReason === "verification_unavailable"
+        ) {
+          mode.appendErrorMessage(finalText);
+        }
       } finally {
         mode.clearStatusDisplay();
         mode.footer.update({ isBusy: false });

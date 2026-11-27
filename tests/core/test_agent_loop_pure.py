@@ -38,6 +38,7 @@ from my_agent_core.loop import (
 from my_agent_core.tool_history import clean_provider_context
 from my_agent_core.registry import ToolRegistry
 from my_agent_core.tools import ToolResult, tool
+from my_agent_core.verification import VerificationResult
 from tests.core.conftest import (  # pyright: ignore[reportMissingImports]
     FakeLLM,
     multiply,
@@ -60,6 +61,53 @@ def _make_registry(*tools) -> ToolRegistry:
     for t in tools:
         reg.register(t)
     return reg
+
+
+@pytest.mark.anyio
+async def test_completion_check_cancellation_takes_priority_over_verdict():
+    signal = CancellationToken()
+
+    async def verify(check_signal):
+        assert check_signal is signal
+        signal.cancel()
+        return VerificationResult("verified")
+
+    events = [
+        event
+        async for event in run_agent_loop(
+            llm=FakeLLM(),
+            messages=[],
+            prompts=["Run the task."],
+            signal=signal,
+            verify_completion=verify,
+        )
+    ]
+    assert isinstance(events[-1], AgentEnd)
+    assert events[-1].stop_reason == "cancelled"
+    assert events[-1].final_text is None
+
+
+@pytest.mark.anyio
+async def test_repair_cannot_keep_calling_tools_past_its_turn_limit():
+    check_count = 0
+
+    async def verify(signal):
+        nonlocal check_count
+        check_count += 1
+        return VerificationResult("verification_failed", "Assertion failed")
+
+    repeat = _response(tool_calls=[{"id": "repeat", "name": "ping", "args": {}}])
+    llm = FakeLLM(responses=[_response("Done.")], default=repeat)
+    events = [
+        event
+        async for event in run_agent_loop(
+            llm=llm, messages=[], tools=[ping], prompts=["Run the task."], verify_completion=verify
+        )
+    ]
+    assert isinstance(events[-1], AgentEnd)
+    assert events[-1].stop_reason == "verification_failed"
+    assert events[-1].iterations == 13
+    assert check_count == 2
 
 
 # ── clean_provider_context Tests ─────────────────────────────────────────────

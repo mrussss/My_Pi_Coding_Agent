@@ -55,6 +55,7 @@ export interface PythonKernelClientOptions {
   sessionName?: string;
   thinking?: string;
   noSession?: boolean;
+  verifyCommand?: string;
   newSession?: boolean;
   debug?: boolean;
 }
@@ -163,6 +164,7 @@ export class PythonKernelClient extends EventEmitter {
       name: this.options.sessionName,
       thinking: this.options.thinking,
       no_session: this.options.noSession,
+      verify_command: this.options.verifyCommand,
       new_session: this.options.newSession,
       debug: this.options.debug || false,
     })) as InitializeResult;
