@@ -16,6 +16,7 @@ from my_agent_core.events import AgentEnd, ContextCompacted, MessageEnd, ToolExe
 from my_agent_core.context import ContextManager
 from my_agent_core.hooks import HookResult
 from my_agent_core.session import Session
+from my_agent_core.tool_history import clean_provider_context
 from my_agent_llm import Config, LLM, Message, Response
 from my_agent_llm.auth.manager import AuthManager
 from my_coding_agent.agent import CodingAgent
@@ -211,7 +212,7 @@ def judge(corpus, row, workspace, source_diff, *, reference=False):
     return {"passed": result.returncode == 0, "summary": result.stdout.strip().splitlines()[-1]}
 
 
-async def replay_observations(corpus, row):
+async def replay_observations(corpus, row, *, economics=None):
     """Replay eight real pytest subprocess observations through the existing context manager."""
     with tempfile.TemporaryDirectory(prefix="pi-observations-") as directory:
         root = Path(directory)
@@ -243,7 +244,10 @@ async def replay_observations(corpus, row):
                 )
 
         context = ContextManager(
-            budget=10_000, keep_recent_tokens=1400, llm=SummaryStub(), results_dir=root / "context-logs"
+            budget=10_000,
+            keep_recent_tokens=1400,
+            llm=economics.llm if economics else SummaryStub(),
+            results_dir=root / "context-logs",
         )
         commands = [
             "tests/test_cli.py tests/test_config.py",
@@ -251,7 +255,14 @@ async def replay_observations(corpus, row):
             "tests/test_helpers.py tests/test_views.py",
             "tests/test_cli.py -k 'routes or locate_app'",
         ]
-        history = [Message(role="system", content="Diagnose the Flask regression.")]
+        history = [
+            Message(
+                role="system",
+                content=f"Diagnose the Flask regression. Replay {economics.block}."
+                if economics
+                else "Diagnose the Flask regression.",
+            )
+        ]
         previous = list(history)
         observations = []
         diagnostic = "tests/test_cli.py::TestRoutes::test_subdomain FAILED"
@@ -286,7 +297,26 @@ async def replay_observations(corpus, row):
                 }
             )
             previous = list(view)
-        print(json.dumps({"case": row["instance_id"], "observations": observations}), flush=True)
+            if economics:
+                question = Message(role="user", content="State the current test outcome in one sentence.")
+                reply = []
+                async for chunk in economics.llm.achat_stream(
+                    messages=clean_provider_context([*view, question]),
+                    tools=agent.agent.registry.get_schemas(),
+                    tool_choice="none",
+                    max_tokens=96,
+                    extra_body={"thinking": {"type": "disabled"}},
+                ):
+                    if chunk.content:
+                        reply.append(chunk.content)
+                    if chunk.usage:
+                        context.record_usage(chunk.usage)
+                history.extend([question, Message(role="assistant", content="".join(reply))])
+        report = {"case": row["instance_id"], "observations": observations}
+        if economics:
+            report.update(economics.measurements())
+            await economics.close()
+        print(json.dumps(report), flush=True)
 
 
 class EvaluationLLM(LLM):
@@ -300,7 +330,7 @@ class EvaluationLLM(LLM):
         return super().astream_events(**kwargs)
 
 
-async def trial(corpus, row, variant, config, repetition, thinking, routes_ci):
+async def trial(corpus, row, variant, config, repetition, thinking, routes_ci, *, economics=None):
     task = row["instance_id"]
     with tempfile.TemporaryDirectory(prefix="pi-public-") as directory:
         root = Path(directory)
@@ -323,22 +353,25 @@ async def trial(corpus, row, variant, config, repetition, thinking, routes_ci):
         first_diff = None
         verify_command = command + " && python public_host_routes.py" if routes_ci else command
         options = {"verify_command": verify_command} if variant in {"round1_gate", "final_gate"} else {}
+        session = Session(path=root / "session" / "run.jsonl")
         agent = CodingAgent(
             workspace=workspace,
-            llm=EvaluationLLM(config, thinking),
-            session=Session(path=root / "session" / "run.jsonl"),
+            llm=economics.llm if economics else EvaluationLLM(config, thinking),
+            session=session,
             auto_load_mcp=False,
             permission_gate=restrict_file_tools(workspace, root / "session"),
             memory_dir=False,
             task_store=False,
             settings=Settings(codemode_enabled=False),
-            context_budget=100_000,
+            context_budget=1_000_000 if economics else 100_000,
             skill_dirs=[],
             extension_dirs=[],
             plugin_dirs=[],
             subagent_dirs=[],
             **options,
         )
+        if economics:
+            await economics.seed(task, agent, session)
         if options:
             verify = agent.agent.verify_completion
 
@@ -429,6 +462,9 @@ async def trial(corpus, row, variant, config, repetition, thinking, routes_ci):
             budget_exceeded=budget,
             source_diff_bytes=len(source_diff),
         )
+        if economics:
+            metric.update(economics.measurements())
+            await economics.close()
         output = json.dumps(metric, ensure_ascii=False)
         print(re.sub(r"/tmp/pi-public-[\w-]+", "<trial>", output).replace(str(Path.home()), "<home>"), flush=True)
         if final and final.stop_reason == "error" and "insufficient balance" in (final.final_text or "").lower():
