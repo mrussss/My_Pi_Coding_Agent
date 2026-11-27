@@ -196,7 +196,7 @@ uv run my-pi-agent --verify 'python -m pytest -q' '修复解析器对空输入�
 ```
 
 检查由调用方显式指定。检查失败时，内核提供诊断并允许模型修复一次，最后报告实际验证结果。
-运行机制、对照数据和源码学习入口见[长程任务二开与实验](docs/core/06-long-horizon-harness.md)。
+运行机制、公开任务对照和源码学习入口见[第二轮工程交付](docs/core/07-verified-harness-delivery.md)。
 
 ---
 

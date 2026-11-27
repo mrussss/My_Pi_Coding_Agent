@@ -11,6 +11,7 @@ from my_agent_core.events import (
     Event,
     ToolExecutionEnd,
     ToolExecutionStart,
+    VerificationFinished,
 )
 from my_agent_core.session import Session
 from my_agent_llm.models import Response, StreamChunk, ToolCall
@@ -285,6 +286,14 @@ async def test_completion_check_controls_repair(tmp_path, command, attempts, sta
     events = [event async for event in agent.run_stream("Fix the calculator.")]
     assert isinstance(events[-1], AgentEnd)
     assert events[-1].stop_reason == status
+    checks = [event for event in events if isinstance(event, VerificationFinished)]
+    if status == "verified":
+        assert [(event.status, event.repair_scheduled) for event in checks] == [
+            ("verification_failed", True),
+            ("verified", False),
+        ]
+    else:
+        assert [(event.status, event.repair_scheduled) for event in checks] == [(status, False)]
     assert len(llm.recorded_calls) == model_turns
     assert ("return a + b" in calc.read_text(encoding="utf-8")) == (status == "verified")
     if status == "verified":

@@ -40,6 +40,8 @@ async def test_bash_timeout_persists_partial_output_after_pipes_close(tmp_path: 
         "import os, time\n"
         "print('first diagnostic', flush=True)\n"
         "print('filler\\n' * 100, flush=True)\n"
+        "print('middle diagnostic', flush=True)\n"
+        "print('filler\\n' * 100, flush=True)\n"
         "os.close(1)\nos.close(2)\n"
         "time.sleep(10)\n",
         encoding="utf-8",
@@ -50,12 +52,14 @@ async def test_bash_timeout_persists_partial_output_after_pipes_close(tmp_path: 
     )
     assert not result.ok
     assert "timed out" in result.content
-    assert "first diagnostic" not in result.content
+    assert "first diagnostic" in result.content
+    assert "middle diagnostic" not in result.content
     (log,) = (tmp_path / "outputs").glob("*.log")
     from my_coding_agent.tools.read import make_read_tool
 
     page = await make_read_tool(tmp_path).execute(path=str(log), offset=1, limit=1)
     assert page == "first diagnostic"
+    assert "middle diagnostic" in log.read_text(encoding="utf-8")
 
 
 async def test_bash_blocked_commands(tmp_path: Path):
@@ -87,6 +91,33 @@ async def test_bash_output_truncation_spills_log(tmp_path: Path):
     assert "line 2999" in content
     # 清理测试日志
     log_path.unlink(missing_ok=True)
+
+
+async def test_verification_feedback_uses_lines_missing_from_preview(tmp_path: Path):
+    from my_coding_agent.verification import command_verifier
+
+    (tmp_path / "checker.py").write_text(
+        "print('progress\\n' * 50, end='')\n"
+        "print('test_parser.py::test_start FAILED [ 8%]')\n"
+        "print('FAILED test_parser.py::test_second')\n"
+        "print('FAILED test_parser.py::test_empty')\n"
+        "print('progress\\n' * 100, end='')\n"
+        "raise SystemExit(1)\n",
+        encoding="utf-8",
+    )
+    bash = make_bash_tool(tmp_path, results_dir=tmp_path / "logs")
+    command = f'"{sys.executable}" checker.py'
+    result = await bash.execute(command=command)
+    assert "line 51: test_parser.py::test_start FAILED [ 8%]" in result.content
+    assert "test_empty" not in result.content
+    verifier = command_verifier(bash, command)
+    verdict = await verifier(None)
+    assert verdict.status == "verification_failed"
+    assert "line 53: FAILED test_parser.py::test_empty" in verdict.evidence
+    assert "Full log:" in verdict.evidence
+
+    unavailable = await command_verifier(bash, command, running_jobs=lambda: ["bg_01"])(None)
+    assert unavailable.status == "verification_unavailable" and "bg_01" in unavailable.evidence
 
 
 async def test_bash_byte_truncation_spills_log(tmp_path: Path):
@@ -264,9 +295,7 @@ def test_resolve_shell_filters_windowsapps_wsl_stub(monkeypatch):
         bash.shutil,
         "which",
         lambda cmd: (
-            r"C:\Users\test\AppData\Local\Microsoft\WindowsApps\bash.exe"
-            if cmd in ("bash.exe", "bash")
-            else None
+            r"C:\Users\test\AppData\Local\Microsoft\WindowsApps\bash.exe" if cmd in ("bash.exe", "bash") else None
         ),
     )
     # 模拟候选路径均不存在
@@ -302,7 +331,6 @@ def test_resolve_shell_infers_from_git_executable(monkeypatch, tmp_path):
     shell_path, is_bash = _resolve_shell()
     assert is_bash is True
     assert os.path.normcase(os.path.abspath(shell_path)) == os.path.normcase(os.path.abspath(fake_bash))
-
 
 
 async def test_bash_signal_cancellation_kills_process_immediately(tmp_path: Path):

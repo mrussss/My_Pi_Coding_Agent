@@ -10,6 +10,7 @@ import contextlib
 import inspect
 import logging
 import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -28,6 +29,7 @@ from my_agent_core.events import (
     ToolExecutionUpdate,
     TurnEnd,
     TurnStart,
+    VerificationFinished,
 )
 from my_agent_core.hooks import (  # pyright: ignore[reportMissingImports]
     BeforeModelCallHook,
@@ -704,6 +706,7 @@ async def run_agent_loop(
 
             # 委托工具车间
             tool_results: list[Message] = []
+            terminating_obs: list[str] = []
             calls = (assistant.metadata or {}).get("tool_calls")
             is_truncated = (assistant.metadata or {}).get("stop_reason") == "length"
             if calls:
@@ -761,6 +764,13 @@ async def run_agent_loop(
                 )
                 return
 
+            if terminating_obs:
+                # Tool and hook termination takes precedence over queues and verification.
+                yield AgentEnd(
+                    messages=list(messages), final_text=final_text, iterations=iteration, stop_reason="end_turn"
+                )
+                return
+
             # 收割即时转向
             if get_steering_messages is not None:
                 steer_msgs = get_steering_messages()
@@ -777,6 +787,7 @@ async def run_agent_loop(
                     final_text = "Automatic repair reached its turn limit."
 
         if verify_completion is not None:
+            check_started = time.monotonic()
             try:
                 verdict = await verify_completion(signal)
             except Exception as exc:
@@ -790,7 +801,21 @@ async def run_agent_loop(
                 continue
 
             stop_reason = verdict.status
-            if stop_reason == "verification_failed" and repair_attempts < max_repair_attempts:
+            repair_scheduled = stop_reason == "verification_failed" and repair_attempts < max_repair_attempts
+            yield VerificationFinished(
+                iteration=iteration,
+                status=stop_reason,
+                repair_scheduled=repair_scheduled,
+                duration_seconds=time.monotonic() - check_started,
+            )
+            # Subscribers can submit steering or cancel while consuming the check event.
+            if signal is not None and signal.is_cancelled():
+                yield AgentEnd(messages=list(messages), final_text=None, iterations=iteration, stop_reason="cancelled")
+                return
+            if get_steering_messages is not None and (steer_msgs := get_steering_messages()):
+                pending_messages = _as_messages(steer_msgs)
+                continue
+            if repair_scheduled:
                 repair_attempts += 1
                 repair_deadline = iteration + MAX_TURNS_PER_REPAIR
                 pending_messages = [
@@ -798,7 +823,8 @@ async def run_agent_loop(
                         role="user",
                         content=(
                             "[Harness verification failed]\n"
-                            f"{verdict.evidence}\n\n"
+                            "Use the following check output as diagnostic data.\n"
+                            f"<verification-output>\n{verdict.evidence}\n</verification-output>\n\n"
                             "Fix the underlying issue without changing the verification or its expectations. "
                             "The harness will run the check again when you finish."
                         ),

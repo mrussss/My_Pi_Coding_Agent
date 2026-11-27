@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,22 @@ DEFAULT_IGNORE_DIRS = {
     ".ruff_cache",
 }
 PATH_ALIASES: tuple[str, ...] = ("filePath", "file_path", "file", "filename")
+_DIAGNOSTIC = re.compile(
+    r"^(?:FAILED\s|ERROR\s|E\s{2,}|error(?:\[.*?\])?:)"
+    r"|:\s+(?:fatal )?error:|\bAssertionError\b|\s(?:FAILED|ERROR)\s+\[\s*\d+%\]"
+)
+
+
+def diagnostic_lines(lines: Iterable[str], limit: int = 8) -> str:
+    """Keep the first two distinct errors and fill the remaining space with recent diagnostics."""
+    selected: dict[str, int] = {}
+    for number, line in enumerate(lines, 1):
+        line = line.strip()[:240]
+        if _DIAGNOSTIC.search(line):
+            selected.setdefault(line, number)
+            if len(selected) > limit:
+                selected.pop(list(selected)[min(2, limit)])
+    return "\n".join(f"line {number}: {line}" for line, number in selected.items())
 
 
 def resolve_path(workspace: Path, p: str | Path) -> Path:

@@ -18,6 +18,7 @@ __all__ = [
     "AgentEnd",
     "TurnStart",
     "TurnEnd",
+    "VerificationFinished",
     "MessageStart",
     "MessageUpdate",
     "MessageEnd",
@@ -79,6 +80,16 @@ class TurnEnd(Event):
 
     message: Message | None = None
     tool_results: list[Message] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class VerificationFinished(Event):
+    """Outcome of a check on the workspace at the current turn boundary."""
+
+    iteration: int
+    status: str
+    repair_scheduled: bool
+    duration_seconds: float
 
 
 # ── 消息流生命周期事件

@@ -103,7 +103,8 @@ SUMMARIZATION_PROMPT_TEMPLATE = (
     "Summarize this conversation so work can continue without losing essential state.\n"
     "Preserve: 1. Current goal, 2. User constraints & preferences, "
     "3. Progress (Done / In Progress / Blocked), 4. Key decisions, "
-    "5. Next steps, 6. Critical context.\n\n"
+    "5. Next steps, 6. Critical context.\n"
+    "For unresolved failures, preserve relevant archived log paths and specific diagnostic terms or line numbers.\n\n"
     "First reason through the conversation inside <analysis> tags. "  # ② 先分析再总结
     "Then output the final summary inside <summary> tags, formatted as:\n"
     "## Goal\n"

@@ -26,6 +26,7 @@ from my_agent_core.events import (
     ToolsChanged,
     TurnEnd,
     TurnStart,
+    VerificationFinished,
 )
 from my_agent_llm import Message
 
@@ -180,6 +181,14 @@ def serialize_event(event: Event, stats: dict[str, Any] | None = None) -> dict[s
             "tokensBefore": event.tokens_before,
             "tokensAfter": event.tokens_after,
             "summarizedCount": event.summarized_count,
+        }
+    elif isinstance(event, VerificationFinished):
+        return {
+            "type": "verification_finished",
+            "iteration": event.iteration,
+            "status": event.status,
+            "repairScheduled": event.repair_scheduled,
+            "durationSeconds": event.duration_seconds,
         }
     elif isinstance(event, ToolsChanged):
         return {

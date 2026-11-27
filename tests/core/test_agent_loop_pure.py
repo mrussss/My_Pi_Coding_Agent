@@ -326,6 +326,7 @@ async def test_run_agent_loop_steering_message_harvesting():
     llm = SteeringLLM()
     messages: list[Message] = []
     events = []
+
     async for ev in run_agent_loop(
         llm=llm,
         messages=messages,
@@ -645,11 +646,17 @@ async def test_run_agent_loop_early_termination_single_tool():
     messages: list[Message] = []
 
     events = []
+
+    async def must_not_check(signal):
+        pytest.fail("explicit tool termination restarted the verification loop")
+
     async for ev in run_agent_loop(
         llm=llm,
         messages=messages,
         prompts=[Message(role="user", content="Finish it")],
         tools=registry,
+        verify_completion=must_not_check,
+        get_follow_up_messages=lambda: ["Do not drain this queue after a tool stop"],
     ):
         events.append(ev)
 

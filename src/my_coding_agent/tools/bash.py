@@ -19,6 +19,7 @@ from my_coding_agent.tools.base import (
     DEFAULT_MAX_BYTES,
     DEFAULT_MAX_LINES,
     StringCompatibleToolResult,
+    diagnostic_lines,
     wrap_tool_executor,
 )
 
@@ -144,12 +145,12 @@ def _decode_stream_bytes(data: bytes) -> str:
         return data.decode("utf-8", errors="replace")
 
 
-def _observe_output(output: str, results_dir: Path | None) -> str:
+def _observe_output(output: str, results_dir: Path | None) -> tuple[str, str | None]:
     max_lines = 80 if results_dir is not None else DEFAULT_MAX_LINES
     max_bytes = 4096 if results_dir is not None else DEFAULT_MAX_BYTES
     lines = output.splitlines()
     if len(lines) <= max_lines and len(output.encode("utf-8")) <= max_bytes:
-        return output
+        return output, None
 
     def save_log(directory: Path | None) -> str:
         if directory is not None:
@@ -171,16 +172,39 @@ def _observe_output(output: str, results_dir: Path | None) -> str:
         if results_dir is None:
             raise
         log_path = save_log(None)
-    tail = "\n".join(lines[-max_lines:]).encode("utf-8")
+    head = ""
+    highlights = ""
+    if results_dir is not None:
+        # Preserve startup and the first failure lines when the tail omits them.
+        head = "\n".join(lines[:20]).encode("utf-8")[:1024].decode("utf-8", errors="ignore")
+        highlights = diagnostic_lines(lines, limit=2)
+        head_lines = len(head.splitlines())
+        max_lines -= head_lines + len(highlights.splitlines())
+        max_bytes -= len(head.encode("utf-8")) + len(highlights.encode("utf-8"))
+        tail_lines = min(max_lines, len(lines) - head_lines)
+    else:
+        tail_lines = min(max_lines, len(lines))
+    tail = "\n".join(lines[-tail_lines:]).encode("utf-8") if tail_lines else b""
+    if tail_lines == 0:
+        tail = lines[-1].encode("utf-8")
     if len(tail) > max_bytes:
         tail = tail[-max_bytes:]
         newline = tail.find(b"\n")
         if 0 <= newline < len(tail) - 1:
             tail = tail[newline + 1 :]
     preview = tail.decode("utf-8", errors="ignore")
+    if results_dir is not None:
+        anchors = f"\n\nFirst diagnostics:\n{highlights}" if highlights else ""
+        return (
+            f"[Output truncated: {len(lines)} lines. Full output saved to: {log_path}]\n"
+            "The archived log can be read or searched with grep.\n\n"
+            f"{head}{anchors}\n\n[... omitted ...]\n\n{preview}",
+            log_path,
+        )
     return (
         f"[Output truncated: showing last {len(preview.splitlines())} lines of {len(lines)}. "
-        f"Full output saved to: {log_path}]\n\n{preview}"
+        f"Full output saved to: {log_path}]\n\n{preview}",
+        log_path,
     )
 
 
@@ -311,8 +335,11 @@ def make_bash_tool(
                 msg = f"Error: Command timed out after {timeout} seconds: {command}"
                 if output_chunks:
                     output = _decode_stream_bytes(b"".join(output_chunks))
-                    msg += f"\n{_observe_output(output, results_dir)}"
-                return BashResult(ok=False, data=msg, error=msg)
+                    output, log_path = _observe_output(output, results_dir)
+                    msg += f"\n{output}"
+                else:
+                    log_path = None
+                return BashResult(ok=False, data=msg, error=msg, meta={"log_path": log_path} if log_path else {})
             except BaseException:
                 _abort_proc()
                 with contextlib.suppress(Exception):
@@ -334,17 +361,20 @@ def make_bash_tool(
 
             exit_code = proc.returncode
 
-            output = _observe_output(_decode_stream_bytes(b"".join(output_chunks)), results_dir)
+            output, log_path = _observe_output(_decode_stream_bytes(b"".join(output_chunks)), results_dir)
+            meta: dict[str, Any] = {"exit_code": exit_code}
+            if log_path:
+                meta["log_path"] = log_path
 
             if exit_code != 0:
                 msg = f"Command failed with exit code {exit_code}:\n{output}"
-                return BashResult(ok=False, data=msg, error=msg, meta={"exit_code": exit_code})
+                return BashResult(ok=False, data=msg, error=msg, meta=meta)
 
             return BashResult(
                 ok=True,
                 data=output or "(Command executed with no output)",
                 error=None,
-                meta={"exit_code": exit_code},
+                meta=meta,
             )
         except Exception as e:
             msg = f"Error: {e}"

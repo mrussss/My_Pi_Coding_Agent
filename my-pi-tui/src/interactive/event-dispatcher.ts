@@ -286,6 +286,13 @@ export function dispatchAgentEvent(mode: InteractiveMode, event: any): void {
       break;
     }
 
+    case "verification_finished": {
+      if (event.repairScheduled) {
+        mode.appendSystemNotice("任务检查未通过，正在根据诊断继续修复");
+      }
+      break;
+    }
+
     case "context_compacted": {
       if (event.tokensAfter !== undefined) {
         mode.footer.update({ contextTokens: event.tokensAfter });

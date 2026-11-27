@@ -72,7 +72,13 @@ class CodingAgent:
         all_tools = [*extra_tools, *coding_tools]
         if verify_command is not None:
             bash = next(tool for tool in coding_tools if tool.name == "bash")
-            kw["verify_completion"] = command_verifier(bash, verify_command)
+            kw["verify_completion"] = command_verifier(
+                bash,
+                verify_command,
+                running_jobs=lambda: [
+                    job.id for job in self.background_runner.jobs.values() if job.status == "running"
+                ],
+            )
 
         # 2. 自动生成或应用系统提示词（全量融合所有激活工具）
         global_agents = (
