@@ -25,6 +25,26 @@ async def test_edit_single_block(tmp_path: Path):
     assert f.read_text(encoding="utf-8") == "def foo():\n    return 42\n"
 
 
+async def test_edit_reports_no_change_without_rewriting_file(tmp_path: Path, monkeypatch):
+    file = tmp_path / "config.py"
+    original = b"first = 1\r\nsecond = 2\n"
+    file.write_bytes(original)
+
+    with monkeypatch.context() as context:
+
+        def fail_write(*_args, **_kwargs):
+            pytest.fail("The unchanged file was rewritten")
+
+        context.setattr(Path, "write_bytes", fail_write)
+        result = await make_edit_tool(tmp_path).execute(
+            path=file.name,
+            edits=[{"oldText": "first = 1\nsecond = 2", "newText": "first = 1\nsecond = 2"}],
+        )
+
+    assert result.ok and "No changes made" in result
+    assert file.read_bytes() == original
+
+
 async def test_edit_multiple_disjoint_blocks(tmp_path: Path):
     f = tmp_path / "multi.py"
     f.write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
@@ -84,6 +104,20 @@ async def test_edit_multiple_occurrences_error(tmp_path: Path):
         edits=[{"oldText": "repeat", "newText": "once"}],
     )
     assert "Error: 'oldText' matched 2 times" in res
+
+
+async def test_edit_rejects_overlapping_occurrences_of_one_block(tmp_path: Path):
+    file = tmp_path / "overlap.py"
+    original = 'value = "aaaa"\n'
+    file.write_text(original, encoding="utf-8")
+
+    result = await make_edit_tool(tmp_path).execute(
+        path=file.name,
+        edits=[{"oldText": "aaa", "newText": "b"}],
+    )
+
+    assert "'oldText' has overlapping matches" in result
+    assert file.read_text(encoding="utf-8") == original
 
 
 async def test_edit_overlapping_regions_error(tmp_path: Path):

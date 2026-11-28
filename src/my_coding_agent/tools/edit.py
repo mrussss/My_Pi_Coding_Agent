@@ -140,6 +140,11 @@ def make_edit_tool(workspace: Path, mutation_queue: FileMutationQueue | None = N
                         )
 
                     idx = normalized_content.find(old_norm)
+                    if normalized_content.find(old_norm, idx + 1) >= 0:
+                        return (
+                            f"Error: 'oldText' has overlapping matches in {path} (edit #{i + 1}). "
+                            f"Please provide more surrounding context lines to ensure a unique match."
+                        )
                     matches.append((idx, idx + len(old_norm), old_norm, new_norm, i + 1))
 
                 # 5. 校验区间非重叠
@@ -157,6 +162,9 @@ def make_edit_tool(workspace: Path, mutation_queue: FileMutationQueue | None = N
                 modified_content = normalized_content
                 for start, end, _, new_norm, _ in sorted(matches, key=lambda m: m[0], reverse=True):
                     modified_content = modified_content[:start] + new_norm + modified_content[end:]
+
+                if modified_content == normalized_content:
+                    return f"No changes made to {path}. The replacements leave the file unchanged."
 
                 # 7. 生成 Unified Diff
                 orig_lines = normalized_content.splitlines(keepends=True)
