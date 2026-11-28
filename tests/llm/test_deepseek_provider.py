@@ -3,10 +3,12 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from my_agent_llm.config import Config
 from my_agent_llm.models import Message, ToolCall
 from my_agent_llm.providers.deepseek import DeepSeekProvider
-from tests.llm.fakes import FakeOpenAI
+from tests.llm.fakes import FakeOpenAI, make_openai_response
 
 
 def _provider(responses):
@@ -15,14 +17,40 @@ def _provider(responses):
 
 def test_chat_extracts_reasoning():
     """响应 reasoning_content → Response.reasoning_content。"""
-    from tests.llm.fakes import make_openai_response
-
     resp = make_openai_response(content="answer")
     resp.choices[0].message.reasoning_content = "thinking..."
     p = _provider([resp])
     out = p.chat([Message(role="user", content="hi")], model="deepseek-chat")
     assert out.content == "answer"
     assert out.reasoning_content == "thinking..."
+
+
+@pytest.mark.parametrize(
+    ("with_tools", "thinking", "replay"),
+    [(True, "enabled", True), (True, None, True), (True, "disabled", False), (False, "enabled", False)],
+)
+def test_chat_replays_reasoning_for_thinking_tool_history(with_tools, thinking, replay):
+    provider = _provider([make_openai_response()])
+    tool_call = ToolCall(id="call_1", name="read", args={"path": "sample.txt"})
+    messages = [
+        Message(role="user", content="Read sample.txt"),
+        Message(
+            role="assistant", content="", metadata={"reasoning_content": "find evidence", "tool_calls": [tool_call]}
+        ),
+        Message(role="tool", content="pear", metadata={"tool_call_id": tool_call.id}),
+        Message(role="assistant", content="Done", metadata={"reasoning_content": "summarize"}),
+        Message(role="user", content="Continue"),
+    ]
+    options = {"extra_body": {"thinking": {"type": thinking}}} if thinking else {}
+    tools = [{"type": "function", "function": {"name": "read"}}] if with_tools else None
+    provider.chat(messages, model="deepseek-flash", tools=tools, **options)
+
+    wire = provider.client.calls[0]["messages"]
+    assert wire[1]["tool_calls"] == [tool_call.to_wire_dict()]
+    assert wire[2] == {"role": "tool", "content": "pear", "tool_call_id": tool_call.id}
+    assert [item.get("reasoning_content") for item in wire] == (
+        [None, "find evidence", None, "summarize", None] if replay else [None] * 5
+    )
 
 
 def test_default_base_url_deepseek():

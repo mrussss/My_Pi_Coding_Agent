@@ -31,6 +31,18 @@ class DeepSeekProvider(OpenAIProvider):
         """提取 reasoning_content（推理模型思考内容）。"""
         return getattr(message, "reasoning_content", None) or None
 
+    def _tool_messages(self, messages: list[Message], tools: list[dict] | None, options: dict) -> list[dict]:
+        wire_messages = self._convert_messages(messages)
+        thinking = (options.get("extra_body") or {}).get("thinking") or {}
+        if tools and thinking.get("type") != "disabled":
+            # DeepSeek tool conversations replay assistant reasoning, including turns without tool calls.
+            for message, wire in zip(messages, wire_messages, strict=True):
+                if message.role == "assistant":
+                    reasoning = (message.metadata or {}).get("reasoning_content")
+                    if isinstance(reasoning, str):
+                        wire["reasoning_content"] = reasoning
+        return wire_messages
+
     def chat(
         self,
         messages: list[Message],
@@ -43,7 +55,7 @@ class DeepSeekProvider(OpenAIProvider):
             raise RuntimeError("client not provided; cannot run sync methods")
         response = self.client.chat.completions.create(  # pyright: ignore[reportCallIssue, reportArgumentType]
             model=model,
-            messages=self._convert_messages(messages),
+            messages=self._tool_messages(messages, tools, kwargs),
             tools=tools,
             **kwargs,
         )
@@ -74,7 +86,7 @@ class DeepSeekProvider(OpenAIProvider):
         final_finish_reason: str | None = None
         for chunk in self.client.chat.completions.create(  # pyright: ignore[reportCallIssue, reportArgumentType]
             model=model,
-            messages=self._convert_messages(messages),
+            messages=self._tool_messages(messages, tools, kwargs),
             tools=tools,
             stream=True,
             **kwargs,
@@ -125,7 +137,7 @@ class DeepSeekProvider(OpenAIProvider):
             raise RuntimeError("async_client not provided; cannot run async methods")
         response = await self.async_client.chat.completions.create(  # pyright: ignore[reportCallIssue, reportArgumentType]
             model=model,
-            messages=self._convert_messages(messages),
+            messages=self._tool_messages(messages, tools, kwargs),
             tools=tools,
             **kwargs,
         )
@@ -156,7 +168,7 @@ class DeepSeekProvider(OpenAIProvider):
         final_finish_reason: str | None = None
         stream = await self.async_client.chat.completions.create(  # pyright: ignore[reportCallIssue, reportArgumentType]
             model=model,
-            messages=self._convert_messages(messages),
+            messages=self._tool_messages(messages, tools, kwargs),
             tools=tools,
             stream=True,
             **kwargs,

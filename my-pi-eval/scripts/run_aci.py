@@ -246,7 +246,7 @@ async def baseline_tools():
     yield [], 0.0
 
 
-async def run_trial(corpus, row, config, arm, phase, server, run_id):
+async def run_trial(corpus, row, config, arm, phase, server, run_id, *, experiment=None):
     task = row["instance_id"]
     with tempfile.TemporaryDirectory(prefix="pi-aci-case-") as directory:
         root = Path(directory)
@@ -282,7 +282,7 @@ async def run_trial(corpus, row, config, arm, phase, server, run_id):
                     return HookResult(block=True, reason="Use a project-relative path.")
             return restrict(call)
 
-        llm = AccountedLLM(config)
+        llm = experiment.llm(config) if experiment else AccountedLLM(config)
         agent = CodingAgent(
             workspace=workspace,
             llm=llm,
@@ -314,13 +314,14 @@ async def run_trial(corpus, row, config, arm, phase, server, run_id):
         calls = {}
         status, answer = "timeout", ""
         provider_requests_before_edit = None
-        tools_context = (
-            serena_tools(server, workspace, root / "serena-state") if arm != "baseline" else baseline_tools()
-        )
+        uses_serena = experiment.uses_serena if experiment else arm != "baseline"
+        tools_context = serena_tools(server, workspace, root / "serena-state") if uses_serena else baseline_tools()
         if arm == "serena-guided":
             prompt += GUIDANCE
         try:
             async with tools_context as (tools, startup):
+                if experiment:
+                    tools, prompt = await experiment.configure(agent, tools, prompt)
                 for tool in tools:
                     agent.agent.registry.register(tool)
                 schemas = agent.agent.registry.get_schemas()
@@ -377,6 +378,8 @@ async def run_trial(corpus, row, config, arm, phase, server, run_id):
             first_edit_request=provider_requests_before_edit,
             **metrics,
         )
+        if experiment:
+            result.update(experiment.measurements(answer))
         print(
             json.dumps(result, ensure_ascii=False).replace(str(root), "<trial>").replace(str(Path.home()), "<home>"),
             flush=True,
