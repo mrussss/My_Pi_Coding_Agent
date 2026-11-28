@@ -80,7 +80,7 @@ WALL_LIMIT = 300
 PUBLIC_FILES = ("public_routes.py", "public_import.py", "public_host_routes.py")
 
 
-def isolate_shell(bin_dir, task_env):
+def isolate_shell(bin_dir, task_env, *, read_only=False):
     """Make Bash and the judge see only the test runtime, checkout and session logs."""
     bubblewrap = shutil.which("bwrap")
     if not bubblewrap:
@@ -93,8 +93,8 @@ def isolate_shell(bin_dir, task_env):
         "#!/usr/bin/python3\n"
         "import os, sys\n"
         "from pathlib import Path\n"
-        f"bubblewrap, runtime, alias, task_env, public_files = "
-        f"{repr((bubblewrap, str(runtime), str(alias), str(task_env), PUBLIC_FILES))}\n"
+        f"bubblewrap, runtime, alias, task_env, public_files, read_only = "
+        f"{repr((bubblewrap, str(runtime), str(alias), str(task_env), PUBLIC_FILES, read_only))}\n"
         "cwd = Path.cwd()\n"
         "if (cwd / 'src/_pytest').is_dir():\n"
         "    task_env = str(Path(task_env).with_name('pytest-task-env'))\n"
@@ -105,7 +105,8 @@ def isolate_shell(bin_dir, task_env):
         "        '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',\n"
         "        '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',\n"
         "        '--ro-bind', runtime, runtime, '--ro-bind', task_env, task_env,\n"
-        "        '--bind', str(cwd), str(cwd), '--ro-bind', str(session), str(session),\n"
+        "        '--ro-bind' if read_only else '--bind', str(cwd), str(cwd),\n"
+        "        '--ro-bind', str(session), str(session),\n"
         "        '--setenv', 'PATH', task_env + '/bin:/usr/bin:/bin', '--setenv', 'HOME', '/tmp',\n"
         "        '--setenv', 'PYTHONPATH', str(cwd / 'src'),\n"
         "        '--setenv', 'PYTHONPYCACHEPREFIX', '/tmp/clean-pycache',\n"
